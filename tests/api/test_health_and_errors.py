@@ -101,3 +101,17 @@ def test_validation_error_strips_raw_input() -> None:
     assert "tiny-sec" not in response.text
     for err in body["error"]["details"]:
         assert set(err.keys()) == {"loc", "msg", "type"}
+
+
+def test_cors_exposes_request_id_header() -> None:
+    app = create_app(
+        settings=Settings(
+            _env_file=None, app_env="development", allowed_origins="http://localhost:3000"
+        )
+    )
+    client = TestClient(app)
+
+    response = client.get("/health/live", headers={"Origin": "http://localhost:3000"})
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert "X-Request-ID" in response.headers.get("access-control-expose-headers", "")

@@ -172,10 +172,13 @@ def test_supabase_storage_error_raises_502() -> None:
 
 
 def test_production_requires_supabase_credentials_when_enabled() -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="SUPABASE_URL"):
         Settings(
+            _env_file=None,
             app_env="production",
             jwt_secret_key="x" * 40,
+            database_url="postgresql+psycopg://u:p@db.example.com:5432/app",
+            allowed_origins="https://app.example.com",
             storage_backend="supabase",
         )
 

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { resolveApiBaseUrl } from "../api/client";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -181,5 +182,16 @@ describe("ResearchPilot Frontend", () => {
       expect(screen.getByText(/Your session expired\. Please sign in again\./i)).toBeInTheDocument();
     });
     expect(localStorage.getItem("researchpilot_access_token")).toBeNull();
+  });
+
+  it("normalizes VITE_API_BASE_URL and warns in production when omitted", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(resolveApiBaseUrl(" https://api.researchpilot.example.com/// ", true)).toBe(
+      "https://api.researchpilot.example.com",
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    expect(resolveApiBaseUrl("", true)).toBe("");
+    expect(warnSpy).toHaveBeenCalledTimes(1);
   });
 });

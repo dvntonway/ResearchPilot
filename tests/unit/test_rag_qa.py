@@ -153,6 +153,86 @@ def test_openai_llm_provider_success_and_error_mapping(monkeypatch) -> None:
 
 
 def test_llm_factory_and_production_secret_guard() -> None:
-    assert isinstance(create_llm_provider(Settings(llm_provider="mock")), MockLLMProvider)
-    with pytest.raises(ValidationError):
-        Settings(app_env="production", jwt_secret_key="x" * 40, llm_provider="openai")
+    assert isinstance(
+        create_llm_provider(Settings(_env_file=None, llm_provider="mock")), MockLLMProvider
+    )
+    with pytest.raises(ValidationError, match="OPENAI_API_KEY"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            jwt_secret_key="x" * 40,
+            database_url="postgresql+psycopg://u:p@db.example.com:5432/app",
+            allowed_origins="https://app.example.com",
+            llm_provider="openai",
+        )
+
+
+def test_answer_question_shares_monotonic_timeout_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.rag_service as rag_mod
+
+    chunk = _sample_chunk(1, content="Verified evidence")
+    seen_embed_timeouts: list[float | None] = []
+    seen_llm_timeouts: list[float | None] = []
+
+    class FakeEmbedder:
+        model_name = "mock"
+
+        def embed_query(self, _q: str, *, timeout_seconds: float | None = None) -> list[float]:
+            seen_embed_timeouts.append(timeout_seconds)
+            return [0.1, 0.2]
+
+    class FakeLLM:
+        model_name = "fake-llm"
+
+        def generate(
+            self,
+            *,
+            system_prompt: str,  # noqa: ARG002
+            user_prompt: str,  # noqa: ARG002
+            timeout_seconds: float | None = None,
+        ) -> str:
+            seen_llm_timeouts.append(timeout_seconds)
+            return "Answer [Source 1]"
+
+    monkeypatch.setattr(
+        rag_mod,
+        "search_chunks",
+        lambda *_a, **kw: seen_embed_timeouts.append(kw.get("timeout_seconds")) or [chunk],
+    )
+    ticks = iter([100.0, 112.5])
+    monkeypatch.setattr(rag_mod.time, "monotonic", lambda: next(ticks))
+
+    res = answer_question(
+        MagicMock(),
+        user_id=uuid4(),
+        question="What?",
+        top_k=5,
+        min_score=0.25,
+        max_context_chars=2000,
+        embedding_provider=FakeEmbedder(),  # type: ignore[arg-type]
+        llm_provider=FakeLLM(),  # type: ignore[arg-type]
+        timeout_seconds=30.0,
+    )
+    assert res.answer == "Answer [Source 1]"
+    assert seen_embed_timeouts == [30.0]
+    assert seen_llm_timeouts == [pytest.approx(17.5)]
+
+    # When deadline is already exhausted after retrieval, fail fast with 504 without calling LLM.
+    expired_ticks = iter([200.0, 235.0])
+    monkeypatch.setattr(rag_mod.time, "monotonic", lambda: next(expired_ticks))
+    with pytest.raises(AppError) as exc:
+        answer_question(
+            MagicMock(),
+            user_id=uuid4(),
+            question="What?",
+            top_k=5,
+            min_score=0.25,
+            max_context_chars=2000,
+            embedding_provider=FakeEmbedder(),  # type: ignore[arg-type]
+            llm_provider=FakeLLM(),  # type: ignore[arg-type]
+            timeout_seconds=30.0,
+        )
+    assert exc.value.status_code == 504
+    assert exc.value.code == "AI_PROVIDER_TIMEOUT"

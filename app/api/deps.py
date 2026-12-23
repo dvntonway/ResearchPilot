@@ -1,5 +1,7 @@
 """Shared FastAPI dependencies for authentication and ownership isolation."""
 
+from functools import lru_cache
+
 from fastapi import Depends, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -40,22 +42,94 @@ def get_current_user(
     return get_active_user_by_id(db, user_id)
 
 
-def get_storage_adapter(settings: Settings = Depends(get_settings)) -> StorageAdapter:
-    """Return the configured ``StorageAdapter`` (local disk or private Supabase Storage)."""
-    if settings.storage_backend == "local":
-        return LocalStorageAdapter(settings.local_upload_dir)
+@lru_cache(maxsize=8)
+def _cached_local_storage(upload_dir: str) -> LocalStorageAdapter:
+    return LocalStorageAdapter(upload_dir)
+
+
+@lru_cache(maxsize=8)
+def _cached_supabase_storage(
+    supabase_url: str, service_role_key: str, bucket: str
+) -> SupabaseStorageAdapter:
     return SupabaseStorageAdapter(
-        supabase_url=settings.supabase_url,
-        service_role_key=settings.supabase_service_role_key,
-        bucket=settings.supabase_storage_bucket,
+        supabase_url=supabase_url,
+        service_role_key=service_role_key,
+        bucket=bucket,
+    )
+
+
+@lru_cache(maxsize=8)
+def _cached_embedding_provider(
+    provider: str,
+    api_key: str,
+    model: str,
+    dimensions: int,
+    timeout: float,
+    max_retries: int,
+    batch_size: int,
+) -> EmbeddingProvider:
+    cfg = Settings(
+        _env_file=None,
+        embedding_provider=provider,  # type: ignore[arg-type]
+        openai_api_key=api_key,
+        openai_embedding_model=model,
+        openai_embedding_dimensions=dimensions,
+        openai_request_timeout_seconds=timeout,
+        openai_max_retries=max_retries,
+        embedding_batch_size=batch_size,
+    )
+    return create_embedding_provider(cfg)
+
+
+@lru_cache(maxsize=8)
+def _cached_llm_provider(
+    provider: str,
+    api_key: str,
+    model: str,
+    timeout: float,
+    max_retries: int,
+) -> LLMProvider:
+    cfg = Settings(
+        _env_file=None,
+        llm_provider=provider,  # type: ignore[arg-type]
+        openai_api_key=api_key,
+        openai_chat_model=model,
+        openai_request_timeout_seconds=timeout,
+        openai_max_retries=max_retries,
+    )
+    return create_llm_provider(cfg)
+
+
+def get_storage_adapter(settings: Settings = Depends(get_settings)) -> StorageAdapter:
+    """Return the cached ``StorageAdapter`` (local disk or private Supabase Storage)."""
+    if settings.storage_backend == "local":
+        return _cached_local_storage(settings.local_upload_dir)
+    return _cached_supabase_storage(
+        settings.supabase_url,
+        settings.supabase_service_role_key,
+        settings.supabase_storage_bucket,
     )
 
 
 def get_embedding_provider(settings: Settings = Depends(get_settings)) -> EmbeddingProvider:
-    """Return the configured ``EmbeddingProvider`` (``mock`` by default)."""
-    return create_embedding_provider(settings)
+    """Return the cached ``EmbeddingProvider`` (``mock`` by default)."""
+    return _cached_embedding_provider(
+        settings.embedding_provider,
+        settings.openai_api_key,
+        settings.openai_embedding_model,
+        settings.openai_embedding_dimensions,
+        settings.openai_request_timeout_seconds,
+        settings.openai_max_retries,
+        settings.embedding_batch_size,
+    )
 
 
 def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider:
-    """Return the configured ``LLMProvider`` (``mock`` by default)."""
-    return create_llm_provider(settings)
+    """Return the cached ``LLMProvider`` (``mock`` by default)."""
+    return _cached_llm_provider(
+        settings.llm_provider,
+        settings.openai_api_key,
+        settings.openai_chat_model,
+        settings.openai_request_timeout_seconds,
+        settings.openai_max_retries,
+    )

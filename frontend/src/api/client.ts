@@ -9,7 +9,17 @@ import type {
   UserResponse,
 } from "./types";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+export function resolveApiBaseUrl(rawBase: string | undefined, isProd = false): string {
+  const normalized = (rawBase ?? "").trim().replace(/\/+$/, "");
+  if (isProd && !normalized) {
+    console.warn(
+      "[ResearchPilot] VITE_API_BASE_URL is not set in production; falling back to same-origin requests.",
+    );
+  }
+  return normalized;
+}
+
+const API_BASE = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL, import.meta.env.PROD);
 
 export class ApiClientError extends Error {
   readonly status: number;

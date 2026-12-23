@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # --- Database (PostgreSQL + pgvector) ---
     database_url: str = ""
     migration_database_url: str = ""
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
 
     # --- Authentication (FastAPI JWT — Milestone 3) ---
     jwt_secret_key: str = "dev-insecure-change-me-in-production-32bytes"
@@ -74,6 +77,7 @@ class Settings(BaseSettings):
     # --- RAG Retrieval ---
     rag_min_similarity_score: float = Field(default=0.25, ge=-1.0, le=1.0)
     rag_max_context_chars: int = Field(default=12000, ge=500, le=100000)
+    rag_request_timeout_seconds: float = Field(default=45.0, gt=1.0, le=300.0)
 
     @field_validator("log_level")
     @classmethod
@@ -103,6 +107,20 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "JWT_SECRET_KEY must be set to a strong random secret (>= 32 chars) in prod."
                 )
+            if not self.database_url or not self.database_url.strip():
+                raise ValueError("DATABASE_URL must be set in production.")
+            origins = self.cors_origins
+            if not origins:
+                raise ValueError(
+                    "ALLOWED_ORIGINS must contain at least one explicit origin in production."
+                )
+            for origin in origins:
+                lowered = origin.lower()
+                if origin == "*" or "localhost" in lowered or "127.0.0.1" in lowered:
+                    raise ValueError(
+                        "ALLOWED_ORIGINS must not contain '*', 'localhost', or '127.0.0.1' "
+                        "in production."
+                    )
             if (self.embedding_provider == "openai" or self.llm_provider == "openai") and (
                 not self.openai_api_key or self.openai_api_key.startswith("<")
             ):

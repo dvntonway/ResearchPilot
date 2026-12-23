@@ -29,6 +29,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if cfg.docs_enabled else None,
         openapi_url="/openapi.json" if cfg.docs_enabled else None,
     )
+    app.state.settings = cfg
 
     app.add_middleware(
         CORSMiddleware,
@@ -36,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
     )
 
     @app.middleware("http")

@@ -66,3 +66,47 @@ def test_production_rejects_weak_jwt_secret() -> None:
             app_env="production",
             jwt_secret_key="dev-insecure-change-me-in-production-32bytes",
         )
+
+
+def test_rate_limit_key_uses_user_id_for_valid_jwt_and_ip_fallback() -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from starlette.requests import Request
+
+    from app.core.rate_limit import get_rate_limit_key
+    from app.core.security import create_access_token
+
+    cfg = Settings(jwt_secret_key="unit-test-secret-key-at-least-32-bytes")
+    user_id = uuid4()
+    token = create_access_token(user_id, cfg)
+
+    scope_auth = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/rag/ask",
+        "headers": [(b"authorization", f"Bearer {token}".encode())],
+        "client": ("10.0.0.1", 12345),
+        "app": SimpleNamespace(state=SimpleNamespace(settings=cfg)),
+    }
+    assert get_rate_limit_key(Request(scope_auth)) == f"user:{user_id}"
+
+    scope_anon = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "headers": [],
+        "client": ("203.0.113.5", 12345),
+        "app": SimpleNamespace(state=SimpleNamespace(settings=cfg)),
+    }
+    assert get_rate_limit_key(Request(scope_anon)) == "ip:203.0.113.5"
+
+    scope_bad_token = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/rag/ask",
+        "headers": [(b"authorization", b"Bearer invalid.token.here")],
+        "client": ("203.0.113.6", 12345),
+        "app": SimpleNamespace(state=SimpleNamespace(settings=cfg)),
+    }
+    assert get_rate_limit_key(Request(scope_bad_token)) == "ip:203.0.113.6"

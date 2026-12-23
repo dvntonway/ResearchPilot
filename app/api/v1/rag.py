@@ -47,6 +47,7 @@ def create_rag_router(limiter: Limiter, settings: Settings) -> APIRouter:
             min_score=threshold,
             embedding_provider=embedding_provider,
             document_ids=payload.document_ids,
+            timeout_seconds=cfg.rag_request_timeout_seconds,
         )
         return SearchResponse(
             query=payload.query,
@@ -92,6 +93,7 @@ def create_rag_router(limiter: Limiter, settings: Settings) -> APIRouter:
             embedding_provider=embedding_provider,
             llm_provider=llm_provider,
             document_ids=payload.document_ids,
+            timeout_seconds=cfg.rag_request_timeout_seconds,
         )
         return AskResponse(
             question=payload.question,

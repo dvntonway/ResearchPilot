@@ -1,13 +1,16 @@
 """Owner-scoped pgvector semantic search and grounded RAG Q&A service (PLAN.md Section 10)."""
 
 import re
+import time
 from dataclasses import dataclass
 from uuid import UUID
 
+from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.base import EmbeddingProvider, LLMProvider
+from app.core.exceptions import AppError
 from app.models.chunk import DocumentChunk
 from app.models.document import Document
 
@@ -84,6 +87,7 @@ def search_chunks(
     min_score: float,
     embedding_provider: EmbeddingProvider,
     document_ids: list[UUID] | None = None,
+    timeout_seconds: float | None = None,
 ) -> list[RetrievedChunk]:
     """Run exact cosine similarity search strictly scoped to ``user_id`` and ``ready`` docs.
 
@@ -95,7 +99,7 @@ def search_chunks(
     if not cleaned_query:
         return []
 
-    query_vector = embedding_provider.embed_query(cleaned_query)
+    query_vector = embedding_provider.embed_query(cleaned_query, timeout_seconds=timeout_seconds)
     distance = DocumentChunk.embedding.cosine_distance(query_vector)
     score_expr = (1.0 - distance).label("score")
 
@@ -197,8 +201,10 @@ def answer_question(
     embedding_provider: EmbeddingProvider,
     llm_provider: LLMProvider,
     document_ids: list[UUID] | None = None,
+    timeout_seconds: float | None = None,
 ) -> AskResult:
     """Execute the full owner-scoped RAG pipeline with verified server-side citations."""
+    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
     retrieved = search_chunks(
         db,
         user_id=user_id,
@@ -207,6 +213,7 @@ def answer_question(
         min_score=min_score,
         embedding_provider=embedding_provider,
         document_ids=document_ids,
+        timeout_seconds=timeout_seconds,
     )
 
     # Empty-retrieval guard: skip LLM call to save tokens and prevent hallucination.
@@ -217,6 +224,16 @@ def answer_question(
             model_used=llm_provider.model_name,
         )
 
+    remaining_timeout: float | None = None
+    if deadline is not None:
+        remaining_timeout = deadline - time.monotonic()
+        if remaining_timeout <= 0:
+            raise AppError(
+                code="AI_PROVIDER_TIMEOUT",
+                message="RAG request timed out before answer generation.",
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            )
+
     system_prompt, user_prompt, included = build_rag_prompts(
         question,
         retrieved,
@@ -225,6 +242,7 @@ def answer_question(
     raw_answer = llm_provider.generate(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
+        timeout_seconds=remaining_timeout,
     )
     safe_answer = sanitize_source_references(raw_answer, len(included))
 

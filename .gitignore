@@ -37,6 +37,7 @@ uploads/
 # Frontend build & dependencies
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 # Testing & linting caches
 .pytest_cache/
@@ -44,7 +45,8 @@ frontend/dist/
 .coverage
 htmlcov/
 
-# IDE / OS
+# IDE / OS / Agent workspace
+.agents/
 .vscode/
 .idea/
 .DS_Store

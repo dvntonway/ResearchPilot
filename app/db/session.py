@@ -9,7 +9,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import get_settings
 
 
-def build_engine(database_url: str, *, pool_size: int = 5, max_overflow: int = 10) -> Engine:
+def build_engine(
+    database_url: str,
+    *,
+    pool_size: int = 5,
+    max_overflow: int = 10,
+    pool_recycle: int = 1800,
+) -> Engine:
     """Create a pooled synchronous SQLAlchemy engine.
 
     ``pool_pre_ping=True`` sends a lightweight check before handing out a
@@ -21,6 +27,7 @@ def build_engine(database_url: str, *, pool_size: int = 5, max_overflow: int = 1
         pool_pre_ping=True,
         pool_size=pool_size,
         max_overflow=max_overflow,
+        pool_recycle=pool_recycle,
         future=True,
     )
 
@@ -31,11 +38,17 @@ def get_engine() -> Engine:
     settings = get_settings()
     if not settings.database_url:
         raise RuntimeError("DATABASE_URL is not configured.")
-    return build_engine(settings.database_url)
+    return build_engine(
+        settings.database_url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_recycle=settings.db_pool_recycle,
+    )
 
 
+@lru_cache
 def get_session_factory() -> sessionmaker[Session]:
-    """Return a sessionmaker bound to the active application engine."""
+    """Return a cached sessionmaker bound to the active application engine."""
     return sessionmaker(bind=get_engine(), autocommit=False, autoflush=False, future=True)
 
 
